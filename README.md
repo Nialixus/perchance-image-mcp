@@ -7,7 +7,7 @@ A local `stdio` [Model Context Protocol (MCP)](https://modelcontextprotocol.io/)
 - **Full `api-06` support**: `prompt`, `negativePrompt`, `count` (1–20 batch), `orientation` / `resolution`, `guidanceScale`, `seed`, `removeBackground` (transparent PNG), camera `view`, `style` presets, `ethnicity*`, and `breed`.
 - **Permanent hosted URLs & seeds**: Uses `format=json` by default to return permanent `user.uploads.dev` URLs and seeds alongside downloaded local files.
 - **Inline MCP image previews**: Returns generated images inline (enabled by default for single-image calls) so your AI client can inspect the result immediately.
-- **Silent background + Cloudflare auto-foreground**: Launches your local browser minimized (`--start-minimized`) so it stays out of the way. If Cloudflare security verification ever appears, it automatically brings the window to the foreground so you can complete it, then minimizes again once cleared.
+- **Silent background + Cloudflare auto-foreground**: Launches your local browser minimized (`--start-minimized`) so it never steals focus or pops up over your work, reuses a single tab, and closes the browser automatically when finished. If Cloudflare security verification ever stalls, it automatically brings the window to the foreground so you can complete it, then minimizes again once cleared. (Set `PERCHANCE_HEADLESS=true` to try fully invisible `--headless=new`.)
 - **Auto-launching CDP**: Point `BROWSER_CDP_URL` at `http://127.0.0.1:9222` and the server will automatically connect to an existing debug browser or spawn local Edge/Chrome with a dedicated profile if it isn't running yet.
 
 ## Requirements
@@ -115,7 +115,7 @@ Omit `BROWSER_CDP_URL` to launch a dedicated Chromium profile at `~/.perchance-m
 | `PERCHANCE_BROWSER_BIN` | auto-detected | Explicit path to Edge/Chrome executable for CDP auto-launch |
 | `PERCHANCE_CDP_PROFILE` | `%LOCALAPPDATA%/PerchanceMCPEdge` (Win) or `~/.perchance-mcp-edge` | Dedicated browser profile directory for CDP mode |
 | `PERCHANCE_BROWSER_PROFILE` | `~/.perchance-mcp-browser` | Persistent profile directory when not using CDP |
-| `PERCHANCE_HEADLESS` | `false` | Set `"true"` to run fully invisible (`--headless=new`); note that manual Cloudflare prompts cannot be shown in headless mode |
+| `PERCHANCE_HEADLESS` | `false` | Runs minimized (`--start-minimized`) by default so Cloudflare passes in the background without stealing focus. Set `"true"` for invisible `--headless=new` (auto-relaunches visibly if Cloudflare blocks) |
 | `PERCHANCE_MAX_IMAGE_BYTES` | `31457280` (30 MB) | Maximum allowed download size per image |
 
 ## Notes & Troubleshooting

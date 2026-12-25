@@ -21,7 +21,7 @@ Local stdio MCP server that generates 1–20 AI images via `https://perchance.or
 
 ## Conventions
 - Never write to `stdout` (`console.log`) in `src/`; `stdout` is reserved for MCP JSON-RPC frames.
-- Browser runs minimized by default; automatically restores to foreground only if Cloudflare verification appears, then minimizes again once cleared.
+- Browser launches headless (`--headless=new`, no taskbar icon) by default, reuses the initial blank tab, and automatically closes when all active generations finish; if Cloudflare is detected while headless, it automatically relaunches visibly in the foreground for manual completion.
 - Env vars: `PERCHANCE_OUTPUT_DIR`, `BROWSER_CDP_URL`, `PERCHANCE_CDP_PROFILE`, `PERCHANCE_BROWSER_BIN`, `PERCHANCE_BROWSER_PROFILE`, `PERCHANCE_HEADLESS`, `PERCHANCE_MAX_IMAGE_BYTES`.
 
 ## Commands

@@ -16,10 +16,15 @@ import {
   scoreImageUrl
 } from "./extractor.js";
 import {
-  closeBrowser,
-  getBrowserContext,
+  acquireBrowserContext,
+  finishBrowserSession,
+  getSingleGenerationPage,
   isPageBlockedByCloudflare,
-  setWindowState
+  isRunningHeadless,
+  relaunchVisibleBrowser,
+  runExclusive,
+  setWindowState,
+  shutdownBrowserNow
 } from "./browser.js";
 
 const server = new McpServer({
@@ -329,15 +334,30 @@ async function waitForGeneration(ctx, page, options, capturedNetworkImages, capt
   const { timeoutMs, expectedCount, format } = options;
   const deadline = Date.now() + timeoutMs;
   let broughtToFrontForCloudflare = false;
+  let cloudflareDetectedSince = 0;
 
   while (Date.now() < deadline) {
     const blocked = await isPageBlockedByCloudflare(page);
-    if (blocked && !broughtToFrontForCloudflare) {
-      await setWindowState(ctx, page, "normal");
-      broughtToFrontForCloudflare = true;
-    } else if (!blocked && broughtToFrontForCloudflare) {
-      await setWindowState(ctx, page, "minimized");
-      broughtToFrontForCloudflare = false;
+    if (blocked) {
+      if (!cloudflareDetectedSince) cloudflareDetectedSince = Date.now();
+      const blockedForMs = Date.now() - cloudflareDetectedSince;
+      if (blockedForMs >= 5000) {
+        if (isRunningHeadless()) {
+          const err = new Error("Cloudflare verification detected while headless.");
+          err.code = "CLOUDFLARE_HEADLESS";
+          throw err;
+        }
+        if (!broughtToFrontForCloudflare) {
+          await setWindowState(ctx, page, "normal");
+          broughtToFrontForCloudflare = true;
+        }
+      }
+    } else {
+      cloudflareDetectedSince = 0;
+      if (broughtToFrontForCloudflare) {
+        await setWindowState(ctx, page, "minimized");
+        broughtToFrontForCloudflare = false;
+      }
     }
 
     if (format === "redirect") {
@@ -451,39 +471,56 @@ server.registerTool(
         .describe("Include image bytes inline in MCP response (defaults to true for count=1, false for batches)")
     }
   },
-  async (params) => {
-    let page;
-    try {
-      const ctx = await getBrowserContext();
-      page = await ctx.newPage();
+  async (params) =>
+    runExclusive(async () => {
+      let ctx;
+      let page;
+      try {
+        ctx = await acquireBrowserContext();
+        const targetUrl = buildPerchanceUrl(params);
 
-      await page.addInitScript(() => {
-        window.__perchanceMessages = [];
-        window.addEventListener("message", (event) => {
-          if (window.__perchanceMessages.length < 100) {
-            window.__perchanceMessages.push(event.data);
+        async function runAttempt(activeCtx) {
+          page = await getSingleGenerationPage(activeCtx);
+
+          await page.addInitScript(() => {
+            window.__perchanceMessages = [];
+            window.addEventListener("message", (event) => {
+              if (window.__perchanceMessages.length < 100) {
+                window.__perchanceMessages.push(event.data);
+              }
+            });
+          });
+
+          const capturedNetworkImages = [];
+          const capturedJsonResults = [];
+          attachNetworkCapture(page, capturedNetworkImages, capturedJsonResults);
+
+          await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 90000 });
+
+          return waitForGeneration(
+            activeCtx,
+            page,
+            {
+              timeoutMs: params.timeoutSeconds * 1000,
+              expectedCount: params.count,
+              format: params.format
+            },
+            capturedNetworkImages,
+            capturedJsonResults
+          );
+        }
+
+        let items;
+        try {
+          items = await runAttempt(ctx);
+        } catch (err) {
+          if (err?.code === "CLOUDFLARE_HEADLESS") {
+            ctx = await relaunchVisibleBrowser();
+            items = await runAttempt(ctx);
+          } else {
+            throw err;
           }
-        });
-      });
-
-      const capturedNetworkImages = [];
-      const capturedJsonResults = [];
-      attachNetworkCapture(page, capturedNetworkImages, capturedJsonResults);
-
-      const targetUrl = buildPerchanceUrl(params);
-      await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 90000 });
-
-      const items = await waitForGeneration(
-        ctx,
-        page,
-        {
-          timeoutMs: params.timeoutSeconds * 1000,
-          expectedCount: params.count,
-          format: params.format
-        },
-        capturedNetworkImages,
-        capturedJsonResults
-      );
+        }
 
       const destDir = path.resolve(params.outputDir || DEFAULT_OUTPUT);
       const prefix = params.filename || "perchance";
@@ -541,17 +578,17 @@ server.registerTool(
         isError: true,
         content: [{ type: "text", text: `Perchance generation failed: ${error.message}` }]
       };
-    } finally {
-      if (page) await page.close().catch(() => {});
-    }
-  }
+      } finally {
+        await finishBrowserSession(page);
+      }
+    })
 );
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
 
 async function shutdown() {
-  await closeBrowser();
+  await shutdownBrowserNow();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

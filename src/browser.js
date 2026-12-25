@@ -16,11 +16,25 @@ const CDP_PROFILE_DIR = path.resolve(
       : path.join(os.homedir(), ".perchance-mcp-edge"))
 );
 const BROWSER_BIN = process.env.PERCHANCE_BROWSER_BIN || "";
-const HEADLESS_MODE = process.env.PERCHANCE_HEADLESS === "true";
+const DEFAULT_HEADLESS = process.env.PERCHANCE_HEADLESS === "true";
 
 let browser;
 let context;
 let ownsBrowser = false;
+let launchedByUs = false;
+let launchedChild = null;
+let isCurrentSessionHeadless = DEFAULT_HEADLESS;
+let exclusiveQueue = Promise.resolve();
+
+/** Serializes browser generations so only one tab and one job run at a time. */
+export function runExclusive(task) {
+  const run = exclusiveQueue.then(task, task);
+  exclusiveQueue = run.then(
+    () => {},
+    () => {}
+  );
+  return run;
+}
 
 async function findLocalBrowserBin() {
   const candidates = [
@@ -55,76 +69,176 @@ async function findLocalBrowserBin() {
   return null;
 }
 
-async function connectOrLaunchCDP(cdpUrl) {
-  try {
-    return await chromium.connectOverCDP(cdpUrl);
-  } catch (initialError) {
-    const parsed = new URL(cdpUrl);
-    if (!["127.0.0.1", "localhost"].includes(parsed.hostname)) {
-      throw initialError;
+async function waitForCDP(cdpUrl, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 400));
+    try {
+      return await chromium.connectOverCDP(cdpUrl);
+    } catch {
+      // Browser still starting
     }
-    const bin = await findLocalBrowserBin();
-    if (!bin) throw initialError;
+  }
+  return null;
+}
 
-    const port = parsed.port || "9222";
-    const launchArgs = [
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${CDP_PROFILE_DIR}`,
-      "--no-first-run",
-      "--no-default-browser-check"
-    ];
-    if (HEADLESS_MODE) {
-      launchArgs.push("--headless=new");
-    } else {
-      launchArgs.push("--start-minimized");
+async function waitForCDPClose(cdpUrl, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${cdpUrl.replace(/\/$/, "")}/json/version`, {
+        signal: AbortSignal.timeout(500)
+      });
+      if (!res.ok) return;
+    } catch {
+      return;
     }
-
-    const child = spawn(bin, launchArgs, { detached: true, stdio: "ignore" });
-    child.unref();
-
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 500));
-      try {
-        return await chromium.connectOverCDP(cdpUrl);
-      } catch {
-        // Browser still starting
-      }
-    }
-    throw new Error(`Launched ${bin} on port ${port}, but CDP did not become ready in time.`);
+    await new Promise((r) => setTimeout(r, 250));
   }
 }
 
-/** Returns the shared Playwright BrowserContext (CDP or persistent context). */
-export async function getBrowserContext() {
+async function connectOrLaunchCDP(cdpUrl, { forceVisible = false } = {}) {
+  if (!forceVisible) {
+    try {
+      const existing = await chromium.connectOverCDP(cdpUrl);
+      launchedByUs = false;
+      launchedChild = null;
+      isCurrentSessionHeadless = false;
+      return existing;
+    } catch {
+      // Not listening yet; fall through to launch
+    }
+  }
+
+  const parsed = new URL(cdpUrl);
+  if (!["127.0.0.1", "localhost"].includes(parsed.hostname)) {
+    throw new Error(`Could not connect to remote CDP endpoint ${cdpUrl}.`);
+  }
+  const bin = await findLocalBrowserBin();
+  if (!bin) {
+    throw new Error("Could not locate local Edge/Chrome executable to launch for CDP.");
+  }
+
+  const port = parsed.port || "9222";
+  const headless = forceVisible ? false : DEFAULT_HEADLESS;
+  const launchArgs = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${CDP_PROFILE_DIR}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-session-crashed-bubble",
+    "--hide-crash-restore-bubble"
+  ];
+  if (headless) {
+    launchArgs.push("--headless=new");
+  } else if (!forceVisible) {
+    launchArgs.push("--start-minimized");
+  }
+  launchArgs.push("about:blank");
+
+  const child = spawn(bin, launchArgs, { detached: true, stdio: "ignore" });
+  child.unref();
+
+  const connected = await waitForCDP(cdpUrl, 15000);
+  if (!connected) {
+    try {
+      child.kill();
+    } catch {
+      // Ignore kill failure
+    }
+    throw new Error(`Launched ${bin} on port ${port}, but CDP did not become ready in time.`);
+  }
+
+  launchedByUs = true;
+  launchedChild = child;
+  isCurrentSessionHeadless = headless;
+  return connected;
+}
+
+function resetState() {
+  browser = undefined;
+  context = undefined;
+  ownsBrowser = false;
+  launchedByUs = false;
+  launchedChild = null;
+}
+
+/** Acquires the shared BrowserContext, launching silently (headless) by default. */
+export async function acquireBrowserContext({ forceVisible = false } = {}) {
   if (context) return context;
 
   if (CDP_URL) {
-    browser = await connectOrLaunchCDP(CDP_URL);
+    browser = await connectOrLaunchCDP(CDP_URL, { forceVisible });
     context = browser.contexts()[0];
     if (!context) throw new Error("Connected browser has no available context.");
     ownsBrowser = false;
   } else {
+    const headless = forceVisible ? false : DEFAULT_HEADLESS;
     context = await chromium.launchPersistentContext(PROFILE_DIR, {
-      headless: HEADLESS_MODE,
-      args: HEADLESS_MODE ? [] : ["--start-minimized"],
+      headless,
       viewport: { width: 1365, height: 900 },
       acceptDownloads: true
     });
     ownsBrowser = true;
+    launchedByUs = true;
+    isCurrentSessionHeadless = headless;
   }
 
   context.on("close", () => {
-    context = undefined;
-    browser = undefined;
+    resetState();
   });
 
   return context;
 }
 
+/** Enforces a single tab: reuses the first tab and closes any extra leftover tabs. */
+export async function getSingleGenerationPage(ctx) {
+  const pages = ctx.pages();
+  if (pages.length === 0) {
+    return ctx.newPage();
+  }
+
+  // Keep only the first tab; close any extra restored/leftover tabs
+  for (let i = 1; i < pages.length; i++) {
+    await pages[i].close().catch(() => {});
+  }
+  return pages[0];
+}
+
+/** Returns true if the current browser was launched in headless mode. */
+export function isRunningHeadless() {
+  return isCurrentSessionHeadless;
+}
+
+/** Relaunches a headless browser visibly so the user can complete Cloudflare verification. */
+export async function relaunchVisibleBrowser() {
+  await shutdownBrowserNow();
+  if (CDP_URL) {
+    await waitForCDPClose(CDP_URL, 5000);
+  }
+  return acquireBrowserContext({ forceVisible: true });
+}
+
+/** Cleans up after a generation: closes the finished tab and closes the browser. */
+export async function finishBrowserSession(page) {
+  if (launchedByUs || ownsBrowser) {
+    await shutdownBrowserNow();
+    return;
+  }
+
+  // Connected to an already-running browser: close the finished tab (and close browser if it was the last tab)
+  if (page) {
+    await page.close().catch(() => {});
+  }
+  if (browser) {
+    await browser.close().catch(() => {});
+  }
+  resetState();
+}
+
 /** Sets the browser window state ("normal" or "minimized") via CDP. */
 export async function setWindowState(ctx, page, windowState) {
-  if (HEADLESS_MODE) return false;
+  if (isCurrentSessionHeadless) return false;
   let cdp;
   try {
     cdp = await ctx.newCDPSession(page);
@@ -144,26 +258,61 @@ export async function setWindowState(ctx, page, windowState) {
   }
 }
 
-/** Checks if the current page is showing a Cloudflare security verification challenge. */
+/** Returns true ONLY when the main document itself is blocked by a Cloudflare challenge page. */
 export async function isPageBlockedByCloudflare(page) {
   try {
-    const title = await page.title().catch(() => "");
-    const bodyText = await page
-      .evaluate(() => (document.body?.innerText || "").slice(0, 500))
-      .catch(() => "");
-    if (isCloudflareChallenge(title, bodyText)) return true;
-    return page.frames().some((f) => /challenges\.cloudflare\.com/i.test(f.url()));
+    const state = await page.evaluate(() => {
+      const hasGeneratorIframe = Boolean(document.querySelector("#outputIframeEl"));
+      const title = document.title || "";
+      const bodyText = (document.body?.innerText || "").slice(0, 500);
+      return { hasGeneratorIframe, title, bodyText };
+    });
+    if (state.hasGeneratorIframe) return false;
+    return isCloudflareChallenge(state.title, state.bodyText);
   } catch {
     return false;
   }
 }
 
-/** Closes owned browser resources on shutdown. */
-export async function closeBrowser() {
+/** Closes the browser cleanly (terminating auto-launched CDP browsers too). */
+export async function shutdownBrowserNow() {
+  const currentBrowser = browser;
+  const currentContext = context;
+  const shouldTerminate = launchedByUs;
+  const child = launchedChild;
+  const wasOwned = ownsBrowser;
+
+  resetState();
+
   try {
-    if (ownsBrowser && context) await context.close();
-    else if (browser) await browser.close();
+    if (wasOwned && currentContext) {
+      await currentContext.close();
+      return;
+    }
+
+    if (shouldTerminate && currentBrowser) {
+      try {
+        const cdp = await currentBrowser.newBrowserCDPSession();
+        await cdp.send("Browser.close");
+      } catch {
+        // Fallback to killing spawned process if CDP Browser.close fails
+      }
+      await currentBrowser.close().catch(() => {});
+      if (child && !child.killed) {
+        await new Promise((r) => setTimeout(r, 400));
+        try {
+          child.kill();
+        } catch {
+          // Process already exited
+        }
+      }
+      return;
+    }
+
+    if (currentBrowser) {
+      await currentBrowser.close().catch(() => {});
+    }
   } catch {
-    // Ignore cleanup errors on exit
+    // Ignore cleanup errors
   }
 }
