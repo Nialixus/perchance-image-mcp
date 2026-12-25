@@ -1,0 +1,24 @@
+{
+  "name": "perchance-mcp-bridge",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local stdio MCP server for generating AI images via Perchance api-06 through a local browser.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nialixus/perchance-mcp-bridge.git"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "playwright": "^1.55.0",
+    "zod": "^3.25.0"
+  }
+}
