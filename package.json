@@ -1,5 +1,5 @@
 {
-  "name": "perchance-mcp-bridge",
+  "name": "perchance-image-mcp",
   "version": "1.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Nialixus/perchance-mcp-bridge.git"
+    "url": "https://github.com/Nialixus/perchance-image-mcp.git"
   },
   "scripts": {
     "start": "node src/index.js",

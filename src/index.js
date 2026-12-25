@@ -23,7 +23,7 @@ import {
 } from "./browser.js";
 
 const server = new McpServer({
-  name: "perchance-browser",
+  name: "perchance-image-mcp",
   version: "1.1.0"
 });
 

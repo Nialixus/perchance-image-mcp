@@ -1,4 +1,4 @@
-# perchance-mcp-bridge
+# perchance-image-mcp
 
 A local `stdio` [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for generating AI images via [`https://perchance.org/api-06`](https://perchance.org/api-06) using a real local browser (Edge/Chrome/Chromium).
 
@@ -20,8 +20,8 @@ A local `stdio` [Model Context Protocol (MCP)](https://modelcontextprotocol.io/)
 ## Install
 
 ```bash
-git clone https://github.com/Nialixus/perchance-mcp-bridge.git
-cd perchance-mcp-bridge
+git clone https://github.com/Nialixus/perchance-image-mcp.git
+cd perchance-image-mcp
 npm install
 ```
 
@@ -39,7 +39,7 @@ npm test
 
 ## MCP Client Configuration
 
-Add `perchance` to your MCP client's `mcp_config.json` (replace `/path/to/perchance-mcp-bridge` with the absolute path where you cloned this repo):
+Add `perchance` to your MCP client's `mcp_config.json` (replace `/path/to/perchance-image-mcp` with the absolute path where you cloned this repo):
 
 ### Recommended (auto-launches local Edge/Chrome minimized via CDP)
 
@@ -48,7 +48,7 @@ Add `perchance` to your MCP client's `mcp_config.json` (replace `/path/to/percha
   "mcpServers": {
     "perchance": {
       "command": "node",
-      "args": ["/path/to/perchance-mcp-bridge/src/index.js"],
+      "args": ["/path/to/perchance-image-mcp/src/index.js"],
       "env": {
         "BROWSER_CDP_URL": "http://127.0.0.1:9222",
         "PERCHANCE_OUTPUT_DIR": "/path/to/Pictures/Perchance"
@@ -58,7 +58,7 @@ Add `perchance` to your MCP client's `mcp_config.json` (replace `/path/to/percha
 }
 ```
 
-On Windows, use forward slashes in JSON paths (e.g. `C:/Users/YOU/Projects/perchance-mcp-bridge/src/index.js`).
+On Windows, use forward slashes in JSON paths (e.g. `C:/Users/YOU/Projects/perchance-image-mcp/src/index.js`).
 
 > **Why CDP with local Edge/Chrome?** Using your installed Edge/Chrome binary with a dedicated profile (`PerchanceMCPEdge`) persists cookies cleanly and avoids most automated-browser Cloudflare prompts. If port `9222` isn't already open, the server automatically launches Edge/Chrome minimized on that port.
 
@@ -71,7 +71,7 @@ Omit `BROWSER_CDP_URL` to launch a dedicated Chromium profile at `~/.perchance-m
   "mcpServers": {
     "perchance": {
       "command": "node",
-      "args": ["/path/to/perchance-mcp-bridge/src/index.js"],
+      "args": ["/path/to/perchance-image-mcp/src/index.js"],
       "env": {
         "PERCHANCE_OUTPUT_DIR": "/path/to/Pictures/Perchance"
       }
